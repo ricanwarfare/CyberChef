@@ -65,16 +65,21 @@ function waitForBake(browser, waitWindow=10000) {
         const poll = function() {
             const app = window.app,
                 inputNum = app && app.manager.tabs.getActiveTab("input"),
-                output = app && app.manager.output.outputs[inputNum];
+                output = app && app.manager.output.outputs[inputNum],
+                bakeId = app && app.manager.worker.bakeId,
+                prevBakeId = typeof window.__ccTestPreBakeId === "number" ? window.__ccTestPreBakeId : -1;
 
-            if (app && !app.baking && output &&
+            if (app && !app.baking && output && bakeId > prevBakeId &&
                 !["inactive", "pending", "baking"].includes(output.status) &&
-                output.bakeId === app.manager.worker.bakeId) {
+                output.bakeId === bakeId) {
                 done({ complete: true });
             } else if (Date.now() - started > timeout) {
                 done({
                     complete: false,
                     status: output && output.status,
+                    outputBakeId: output && output.bakeId,
+                    bakeId: bakeId,
+                    prevBakeId: prevBakeId,
                     baking: app && app.baking
                 });
             } else {
@@ -85,7 +90,9 @@ function waitForBake(browser, waitWindow=10000) {
         poll();
     }, [waitWindow], function({value}) {
         browser.assert.ok(value.complete,
-            `Bake did not complete within ${waitWindow}ms (output status: ${value.status}, baking: ${value.baking})`);
+            `Bake did not complete within ${waitWindow}ms (output status: ${value.status}, ` +
+            `output bakeId: ${value.outputBakeId}, worker bakeId: ${value.bakeId}, ` +
+            `pre-bake id: ${value.prevBakeId}, baking: ${value.baking})`);
     });
 }
 
@@ -102,6 +109,12 @@ function bake(browser) {
         // Ensure we're not currently busy
         .waitForElementNotVisible("#output-loader", 10000)
         .expect.element("#bake span").text.to.equal("BAKE!");
+
+    // Record the current bakeId in the page before the click so that waitForBake can tell a
+    // completed bake apart from a click that never started one.
+    browser.execute(function() {
+        window.__ccTestPreBakeId = window.app.manager.worker.bakeId;
+    });
 
     browser.click("#bake");
 
