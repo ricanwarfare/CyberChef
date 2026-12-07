@@ -45,6 +45,51 @@ function setInput(browser, input, type=true) {
 }
 
 /** @function
+ * Waits for the ChefWorker to finish and render the latest bake
+ *
+ * #stale-indicator and #output-loader are not reliable completion signals: the stale indicator
+ * is hidden synchronously when a bake starts, and the loader is only made visible if the bake
+ * runs for longer than 200ms (see OutputWaiter.toggleLoader). Waiting on those elements can
+ * therefore return while a bake is still in flight, letting the next command read the previous
+ * output (often empty, for example immediately after an input clear). Instead, wait for the app
+ * to be idle and for the active output to hold the current bakeId - the same condition the app
+ * itself uses to decide whether an output is stale.
+ *
+ * @param {Browser} browser - Nightwatch client
+ * @param {number} [waitWindow=10000] - How long to wait before failing, in milliseconds
+ */
+function waitForBake(browser, waitWindow=10000) {
+    browser.executeAsync(function(timeout, done) {
+        const started = Date.now();
+
+        const poll = function() {
+            const app = window.app,
+                inputNum = app && app.manager.tabs.getActiveTab("input"),
+                output = app && app.manager.output.outputs[inputNum];
+
+            if (app && !app.baking && output &&
+                !["inactive", "pending", "baking"].includes(output.status) &&
+                output.bakeId === app.manager.worker.bakeId) {
+                done({ complete: true });
+            } else if (Date.now() - started > timeout) {
+                done({
+                    complete: false,
+                    status: output && output.status,
+                    baking: app && app.baking
+                });
+            } else {
+                setTimeout(poll, 25);
+            }
+        };
+
+        poll();
+    }, [waitWindow], function({value}) {
+        browser.assert.ok(value.complete,
+            `Bake did not complete within ${waitWindow}ms (output status: ${value.status}, baking: ${value.baking})`);
+    });
+}
+
+/** @function
  * Triggers a bake
  *
  * @param {Browser} browser - Nightwatch client
@@ -58,8 +103,11 @@ function bake(browser) {
         .waitForElementNotVisible("#output-loader", 10000)
         .expect.element("#bake span").text.to.equal("BAKE!");
 
+    browser.click("#bake");
+
+    waitForBake(browser);
+
     browser
-        .click("#bake")
         .waitForElementNotVisible("#stale-indicator", 10000)
         .waitForElementNotVisible("#output-loader", 10000);
 }
